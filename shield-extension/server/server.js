@@ -4,59 +4,18 @@ const helmet = require('helmet');
 const puppeteer = require('puppeteer');
 const axios = require('axios');
 const whois = require('whois');
-const dns = require('dns2');
-const tldjs = require('tldjs');
-const { RateLimiterMemory } = require('rate-limiter-flexible');
 const { createClient } = require('redis');
 
 const app = express();
 const port = process.env.PORT || 3000;
 
-// Security middleware
-app.use(helmet({
-  contentSecurityPolicy: false,
-  crossOriginEmbedderPolicy: false
-}));
+// Middleware
 app.use(cors());
 app.use(express.json());
 
-// Rate limiting
-const rateLimiter = new RateLimiterMemory({
-  points: 10, // 10 requests
-  duration: 60, // per minute
-});
-
-// Redis client for caching
-let redisClient;
-if (process.env.REDIS_URL) {
-  redisClient = createClient({ url: process.env.REDIS_URL });
-  redisClient.connect();
-} else {
-  redisClient = createClient();
-  redisClient.connect();
-}
-
-// Threat intelligence APIs (replace with your own keys)
-const THREAT_API_KEYS = {
-  GOOGLE_SAFE_BROWSING: process.env.GOOGLE_API_KEY || '',
-  VIRUSTOTAL: process.env.VIRUSTOTAL_API_KEY || '',
-  IPQUALITYSCORE: process.env.IPQS_API_KEY || ''
-};
-
-// Brand list for typosquatting detection
-const POPULAR_BRANDS = [
-  'google', 'facebook', 'amazon', 'apple', 'microsoft',
-  'netflix', 'paypal', 'twitter', 'instagram', 'linkedin',
-  'bankofamerica', 'wellsfargo', 'chase', 'citibank',
-  'github', 'dropbox', 'adobe', 'spotify', 'yahoo'
-];
-
-// High-risk TLDs
-const HIGH_RISK_TLDS = [
-  '.xyz', '.top', '.loan', '.click', '.link', '.online',
-  '.site', '.pw', '.tk', '.ml', '.ga', '.cf', '.gq',
-  '.zip', '.mov', '.php', '.html', '.exe', '.download'
-];
+// Redis client
+const redisClient = createClient();
+redisClient.connect();
 
 // Main analysis endpoint
 app.post('/api/analyze', async (req, res) => {
@@ -67,31 +26,19 @@ app.post('/api/analyze', async (req, res) => {
       return res.status(400).json({ error: 'URL is required' });
     }
 
-    // Rate limiting
-    try {
-      await rateLimiter.consume(req.ip);
-    } catch (rateLimiterRes) {
-      return res.status(429).json({ 
-        error: 'Too many requests. Please try again later.' 
-      });
-    }
-
-    // Check cache first
+    // Check cache
     const cacheKey = `analysis:${Buffer.from(url).toString('base64')}`;
     const cached = await redisClient.get(cacheKey);
     
     if (cached) {
-      console.log('Cache hit for:', url);
       return res.json(JSON.parse(cached));
     }
 
     // Start analysis
-    console.log('Analyzing URL:', url);
-    
     const analysis = await analyzeUrl(url, sourceUrl);
     
-    // Cache results for 30 minutes
-    await redisClient.setEx(cacheKey, 1800, JSON.stringify(analysis));
+    // Cache for 1 hour
+    await redisClient.setEx(cacheKey, 3600, JSON.stringify(analysis));
     
     res.json(analysis);
     
@@ -104,32 +51,15 @@ app.post('/api/analyze', async (req, res) => {
   }
 });
 
-// Health check endpoint
+// Health check
 app.get('/health', (req, res) => {
-  res.json({ 
-    status: 'healthy', 
-    timestamp: new Date().toISOString(),
-    service: 'SHIELD API' 
-  });
+  res.json({ status: 'healthy', service: 'SHIELD API' });
 });
 
-// Clear cache endpoint (protected)
-app.post('/api/clear-cache', async (req, res) => {
-  const { adminKey } = req.body;
-  
-  if (adminKey !== process.env.ADMIN_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-  
-  await redisClient.flushAll();
-  res.json({ message: 'Cache cleared successfully' });
-});
-
-// Main analysis function
+// Analyze URL function
 async function analyzeUrl(url, sourceUrl) {
   const startTime = Date.now();
   
-  // Parse URL
   let parsedUrl;
   try {
     parsedUrl = new URL(url);
@@ -138,36 +68,23 @@ async function analyzeUrl(url, sourceUrl) {
   }
   
   const domain = parsedUrl.hostname;
-  const protocol = parsedUrl.protocol.replace(':', '');
   
-  // Run all checks in parallel
-  const [
-    screenshotData,
-    redirectInfo,
-    domainAge,
-    dnsRecords,
-    threatIntel,
-    contentAnalysis
-  ] = await Promise.all([
+  // Run checks in parallel
+  const [screenshotData, threatIntel, domainAge, redirectInfo] = await Promise.all([
     captureScreenshot(parsedUrl.href),
-    analyzeRedirects(parsedUrl.href),
-    getDomainAge(domain),
-    analyzeDNS(domain),
     checkThreatIntelligence(domain, parsedUrl.href),
-    analyzePageContent(parsedUrl.href)
+    getDomainAge(domain),
+    analyzeRedirects(parsedUrl.href)
   ]);
   
   // Calculate risk score
   const riskAnalysis = calculateRiskScore({
-    url: parsedUrl.href,
     domain,
-    protocol,
-    domainAge,
-    dnsRecords,
-    threatIntel,
-    contentAnalysis,
-    redirectInfo,
-    sourceUrl
+    protocol: parsedUrl.protocol.replace(':', ''),
+    domainAge: domainAge.ageDays,
+    threatDetections: threatIntel.detections,
+    url: parsedUrl.href,
+    redirectCount: redirectInfo.count
   });
   
   const analysisTime = Date.now() - startTime;
@@ -181,16 +98,14 @@ async function analyzeUrl(url, sourceUrl) {
     screenshot: `data:image/png;base64,${screenshotData}`,
     analysisTime,
     details: {
-      domainAge,
-      hasHttps: protocol === 'https',
+      domainAge: domainAge.ageDays,
+      hasHttps: parsedUrl.protocol === 'https:',
       redirects: redirectInfo.count,
-      tld: domain.split('.').pop(),
-      ipAddress: dnsRecords.ipv4 || dnsRecords.ipv6,
-      domainRegistrar: domainAge.registrar,
-      threats: threatIntel.detections
+      threatCount: threatIntel.detections.length
     }
   };
 }
+
 
 // Screenshot capture
 async function captureScreenshot(url) {
@@ -589,67 +504,42 @@ function calculateRiskScore(data) {
   const factors = [];
   
   // Domain age
-  if (data.domainAge.ageDays !== null && data.domainAge.ageDays < 30) {
+  if (data.domainAge && data.domainAge < 30) {
     score += 25;
-    factors.push('Domain registered recently (less than 30 days)');
+    factors.push('Domain registered recently');
   }
   
-  // HTTPS check
+  // HTTPS
   if (data.protocol !== 'https') {
     score += 15;
-    factors.push('Connection is not using HTTPS');
+    factors.push('Not using HTTPS');
+  }
+  
+  // Threat detections
+  if (data.threatDetections.length > 0) {
+    score += 30;
+    factors.push(`Threats detected: ${data.threatDetections.slice(0, 3).join(', ')}`);
   }
   
   // High-risk TLD
   const tld = '.' + data.domain.split('.').pop();
-  if (HIGH_RISK_TLDS.includes(tld)) {
+  const highRiskTLDs = ['.xyz', '.top', '.loan', '.click', '.gq'];
+  if (highRiskTLDs.includes(tld)) {
     score += 20;
-    factors.push(`High-risk top-level domain: ${tld}`);
+    factors.push(`High-risk TLD: ${tld}`);
   }
   
-  // IP address in URL
-  if (/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(data.domain)) {
-    score += 25;
-    factors.push('URL uses IP address instead of domain name');
-  }
-  
-  // Threat intelligence
-  if (data.threatIntel.detections.length > 0) {
-    score += 40;
-    factors.push(`Threat detected: ${data.threatIntel.detections.join(', ')}`);
-  }
-  
-  // Suspicious page content
-  if (data.contentAnalysis.hasLoginForm && data.contentAnalysis.brandNames > 0) {
-    score += 20;
-    factors.push('Page appears to impersonate a brand with login form');
-  }
-  
-  if (data.contentAnalysis.urgentText > 3) {
-    score += 15;
-    factors.push('Page uses urgent/panic-inducing language');
-  }
-  
-  // Redirect chain
-  if (data.redirectInfo.count > 3) {
-    score += 15;
-    factors.push('Excessive redirects detected');
+  // Excessive redirects
+  if (data.redirectCount > 3) {
+    score += 10;
+    factors.push('Excessive redirects');
   }
   
   // Determine verdict
   let verdict;
-  if (score < 30) {
-    verdict = 'SAFE';
-  } else if (score < 70) {
-    verdict = 'SUSPICIOUS';
-  } else {
-    verdict = 'DANGER';
-  }
-  
-  // If no factors but score is high, add generic factor
-  if (factors.length === 0 && score > 30) {
-    factors.push('Multiple minor risk indicators detected');
-  }
+  if (score < 30) verdict = 'SAFE';
+  else if (score < 70) verdict = 'SUSPICIOUS';
+  else verdict = 'DANGER';
   
   if (factors.length === 0) {
     factors.push('No significant risk indicators detected');
@@ -657,6 +547,13 @@ function calculateRiskScore(data) {
   
   return { score: Math.min(score, 100), verdict, factors };
 }
+
+app.listen(port, () => {
+  console.log(`✅ SHIELD API running on port ${port}`);
+  console.log(`✅ Using FREE threat intelligence sources`);
+  console.log(`✅ Google Safe Browsing: ${process.env.GOOGLE_API_KEY ? 'Enabled' : 'Disabled'}`);
+});
+
 
 // Fallback screenshot generator
 function generateFallbackScreenshot() {
