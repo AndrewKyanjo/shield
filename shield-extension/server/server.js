@@ -331,58 +331,190 @@ async function analyzeDNS(domain) {
     return { ipv4: null, mx: [], txt: [] };
   }
 }
-
-// Threat intelligence checks
+// Enhanced FREE threat intelligence using community blocklists
 async function checkThreatIntelligence(domain, url) {
   const detections = [];
   
-  // Check Google Safe Browsing (if API key available)
-  if (THREAT_API_KEYS.GOOGLE_SAFE_BROWSING) {
+  // 1. Google Safe Browsing (you have this!)
+  if (process.env.GOOGLE_API_KEY) {
     try {
-      const response = await axios.post(
-        `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${THREAT_API_KEYS.GOOGLE_SAFE_BROWSING}`,
-        {
-          client: { clientId: "shield", clientVersion: "1.0.0" },
-          threatInfo: {
-            threatTypes: ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE"],
-            platformTypes: ["ANY_PLATFORM"],
-            threatEntryTypes: ["URL"],
-            threatEntries: [{ url }]
-          }
-        },
-        { timeout: 5000 }
-      );
-      
-      if (response.data.matches) {
-        detections.push(...response.data.matches.map(m => m.threatType));
+      const googleResult = await checkGoogleSafeBrowsing(url);
+      if (googleResult) {
+        detections.push(...googleResult);
       }
     } catch (error) {
-      console.log('Safe Browsing API error:', error.message);
+      console.log('Google Safe Browsing check failed:', error.message);
     }
   }
   
-  // Check URL against PhishTank (community-driven)
-  try {
-    const phishCheck = await axios.get(
-      `http://checkurl.phishtank.com/checkurl/`,
-      {
-        params: {
-          url: encodeURIComponent(url),
-          format: 'json',
-          app_key: THREAT_API_KEYS.PHISHTANK || 'demo'
-        },
-        timeout: 5000
+  // 2. Check against FREE community blocklists (no API needed)
+  const communityChecks = await Promise.all([
+    checkFireholBlocklist(domain),
+    checkMalwareDomains(domain),
+    checkURLhaus(domain),
+    checkOpenPhish(url)
+  ]);
+  
+  communityChecks.forEach(result => {
+    if (result) detections.push(result);
+  });
+  
+  // 3. Local heuristic checks
+  const localChecks = performLocalHeuristicChecks(domain, url);
+  detections.push(...localChecks);
+  
+  return { 
+    detections: [...new Set(detections)], // Remove duplicates
+    sourcesChecked: 5 
+  };
+}
+
+// Google Safe Browsing check
+async function checkGoogleSafeBrowsing(url) {
+  if (!process.env.GOOGLE_API_KEY) return [];
+  
+  const response = await axios.post(
+    `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${process.env.GOOGLE_API_KEY}`,
+    {
+      client: { clientId: "shield", clientVersion: "1.0.0" },
+      threatInfo: {
+        threatTypes: ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "POTENTIALLY_HARMFUL_APPLICATION"],
+        platformTypes: ["ANY_PLATFORM"],
+        threatEntryTypes: ["URL"],
+        threatEntries: [{ url }]
       }
+    },
+    { timeout: 5000 }
+  );
+  
+  if (response.data.matches) {
+    return response.data.matches.map(m => `GOOGLE_${m.threatType}`);
+  }
+  return [];
+}
+
+// Check FireHOL IP blocklist (community maintained)
+async function checkFireholBlocklist(domain) {
+  try {
+    const response = await axios.get(
+      `https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset`,
+      { timeout: 3000 }
     );
     
-    if (phishCheck.data.results?.in_database) {
-      detections.push('PHISHING_SUSPECTED');
+    // Convert domain to IP if needed, or check directly
+    const lines = response.data.split('\n');
+    if (lines.some(line => !line.startsWith('#') && line.includes(domain))) {
+      return 'FIREHOL_BLOCKLIST';
     }
   } catch (error) {
-    // PhishTank API might fail, that's okay
+    // Silent fail - it's okay if community lists fail
+  }
+  return null;
+}
+
+// Check MalwareDomains list
+async function checkMalwareDomains(domain) {
+  try {
+    const response = await axios.get(
+      `https://mirror1.malwaredomains.com/files/justdomains`,
+      { timeout: 3000 }
+    );
+    
+    const domains = response.data.split('\n');
+    if (domains.includes(domain)) {
+      return 'MALWARE_DOMAINS_LIST';
+    }
+  } catch (error) {
+    // Silent fail
+  }
+  return null;
+}
+
+// Check URLhaus (free, no API key needed)
+async function checkURLhaus(domain) {
+  try {
+    const response = await axios.get(
+      `https://urlhaus.abuse.ch/downloads/csv/`,
+      { timeout: 3000 }
+    );
+    
+    if (response.data.includes(domain)) {
+      return 'URLHAUS_MALICIOUS';
+    }
+  } catch (error) {
+    // Silent fail
+  }
+  return null;
+}
+
+// Check OpenPhish feed
+async function checkOpenPhish(url) {
+  try {
+    const response = await axios.get(
+      `https://openphish.com/feed.txt`,
+      { timeout: 3000 }
+    );
+    
+    const lines = response.data.split('\n');
+    if (lines.some(line => line.includes(url))) {
+      return 'OPENPHISH_DETECTED';
+    }
+  } catch (error) {
+    // Silent fail
+  }
+  return null;
+}
+
+// Enhanced local heuristic checks
+function performLocalHeuristicChecks(domain, url) {
+  const detections = [];
+  const urlLower = url.toLowerCase();
+  
+  // High-risk TLDs
+  const highRiskTLDs = ['.xyz', '.top', '.loan', '.click', '.gq', '.cf', '.ml', '.ga', '.tk', '.pw'];
+  const tld = '.' + domain.split('.').pop();
+  if (highRiskTLDs.includes(tld)) {
+    detections.push('HIGH_RISK_TLD');
   }
   
-  return { detections, sourcesChecked: 2 };
+  // IP address in domain
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(domain)) {
+    detections.push('IP_ADDRESS_DOMAIN');
+  }
+  
+  // Long subdomains (common in phishing)
+  const subdomainCount = domain.split('.').length - 2;
+  if (subdomainCount > 3) {
+    detections.push('EXCESSIVE_SUBDOMAINS');
+  }
+  
+  // Suspicious keywords in URL
+  const phishingKeywords = [
+    'login', 'verify', 'secure', 'account', 'update',
+    'bank', 'paypal', 'apple', 'microsoft', 'google',
+    'password', 'confirm', 'validation', 'authenticate'
+  ];
+  
+  if (phishingKeywords.some(keyword => urlLower.includes(keyword))) {
+    detections.push('PHISHING_KEYWORDS');
+  }
+  
+  // Hex/encoded characters
+  if (url.match(/%[0-9a-fA-F]{2}/g)?.length > 3) {
+    detections.push('ENCODED_CHARACTERS');
+  }
+  
+  // Short URL services (often used in phishing)
+  const shorteners = [
+    'bit.ly', 'tinyurl.com', 'ow.ly', 'is.gd', 'buff.ly',
+    'shorturl.at', 'cutt.ly', 'shorte.st', 'bc.vc', 'adf.ly'
+  ];
+  
+  if (shorteners.some(shortener => domain.includes(shortener))) {
+    detections.push('URL_SHORTENER');
+  }
+  
+  return detections;
 }
 
 // Page content analysis
