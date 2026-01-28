@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SHIELD Security</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+    <div class="container">
+        <header class="header">
+            <div class="logo">
+                <h1>🛡️ SHIELD</h1>
+                <p class="subtitle">Link Security Analyzer by ANDREW KYANJO </p>
+            </div>
+        </header>
+        <div class="url-input-section">
+            <div class="input-group">
+                <input type="text" id="url-input" placeholder="Paste a link to analyze...">
+                <button id="analyze-btn" class="btn btn-primary">Analyze</button>
+            </div>
+            <div class="paste-hint">
+                <small>Paste links from messages, emails, or QR codes</small>
+            </div>
+        </div>
+        <main class="main-content">
+            <div id="loading" class="loading">
+                <div class="spinner"></div>
+                <p>Analyzing link security...</p>
+                <p class="loading-url" id="loading-url"></p>
+            </div>
+
+            <div id="results" class="results hidden">
+                <div class="verdict-section" id="verdict-section">
+                    <h2>Security Verdict</h2>
+                    <div class="verdict-badge" id="verdict-badge">
+                        <span id="verdict-text">ANALYZING</span>
+                    </div>
+                </div>
+
+                <div class="preview-section">
+                    <h3>Page Preview</h3>
+                    <div class="screenshot-container">
+                        <img id="screenshot" class="screenshot" alt="Page preview">
+                    </div>
+                    <div class="url-display">
+                        <strong>Final URL:</strong>
+                        <span id="final-url" class="url-text"></span>
+                    </div>
+                </div>
+
+                <div class="analysis-section">
+                    <h3>Security Analysis</h3>
+                    <div class="risk-score">
+                        <div class="score-bar">
+                            <div id="score-fill" class="score-fill"></div>
+                        </div>
+                        <div class="score-text">
+                            Risk Score: <span id="risk-score-value">0</span>/100
+                        </div>
+                    </div>
+
+                    <div class="factors">
+                        <h4>Detected Indicators</h4>
+                        <ul id="factors-list"></ul>
+                    </div>
+
+                    <div class="details">
+                        <div class="detail-item">
+                            <span class="detail-label">Redirects:</span>
+                            <span id="redirects-count" class="detail-value">0</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Domain Age:</span>
+                            <span id="domain-age" class="detail-value">N/A</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">HTTPS:</span>
+                            <span id="https-status" class="detail-value">No</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="actions">
+                    <button id="visit-btn" class="btn btn-primary">Visit Site</button>
+                    <button id="cancel-btn" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+
+            <div id="error" class="error hidden">
+                <div class="error-icon">⚠️</div>
+                <h3>Analysis Failed</h3>
+                <p id="error-message">Unable to analyze the link at this time.</p>
+                <button id="retry-btn" class="btn btn-secondary">Retry</button>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <p>SHIELD protects your browsing privacy</p>
+        </footer>
+    </div>
+
+    <script src="popup.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SHIELD Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>🛡️ SHIELD Settings</h1>
+      <p class="subtitle">Configure your security preferences</p>
+    </header>
+
+    <main class="main">
+      <section class="section">
+        <h2>Privacy Settings</h2>
+        <div class="setting">
+          <label class="switch" for="auto-scan">
+            <input type="checkbox" id="auto-scan" aria-label="Auto-scan suspicious links">
+            <span class="slider"></span>
+          </label>
+          <div class="setting-info">
+            <h3>Auto-scan suspicious links</h3>
+            <p>Automatically scan links that appear suspicious</p>
+          </div>
+        </div>
+        
+        <div class="setting">
+          <label class="switch" for="cache-results">
+            <input type="checkbox" id="cache-results" aria-label="Cache analysis results">
+            <span class="slider"></span>
+          </label>
+          <div class="setting-info">
+            <h3>Cache analysis results</h3>
+            <p>Store scan results locally to improve performance</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Notification Preferences</h2>
+        <div class="setting">
+          <label class="switch" for="notify-danger">
+            <input type="checkbox" id="notify-danger" aria-label="Notify on dangerous links">
+            <span class="slider"></span>
+          </label>
+          <div class="setting-info">
+            <h3>Notify on dangerous links</h3>
+            <p>Show desktop notifications for high-risk links</p>
+          </div>
+        </div>
+        
+        <div class="setting">
+          <label class="switch" for="notify-suspicious">
+            <input type="checkbox" id="notify-suspicious" aria-label="Notify on suspicious links">
+            <span class="slider"></span>
+          </label>
+          <div class="setting-info">
+            <h3>Notify on suspicious links</h3>
+            <p>Show warnings for potentially risky links</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Data Management</h2>
+        <div class="setting">
+          <button id="clear-cache" class="btn btn-warning">
+            Clear Scan Cache
+          </button>
+          <div class="setting-info">
+            <h3>Clear cached results</h3>
+            <p>Remove all stored analysis results</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>SHIELD v1.0.0 • Protecting your privacy</p>
+    </footer>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
